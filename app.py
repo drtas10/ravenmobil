@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-RAVEN WEB  —  Google E-Tablo'dan CANLI okuyan sürüm
-----------------------------------------------------------------------
-Excel'de hesaplanmış hazır bölümleri (Özet Gelir/Bilanço, Karne, Likidite &
-Kaldıraç) doğrudan Google E-Tablo'dan çeker. Formül yeniden yazılmaz;
-Google'daki sonuçlar aynen yansıtılır.
-
-Excel'de yeni hisse çekip Google'a güncelleyince -> "Yenile" de, burası güncellenir.
+RAVEN WEB  —  Google E-Tablo'dan CANLI okuyan surum
+Excel'de hesaplanmis hazir bolumleri dogrudan Google E-Tablo'dan ceker.
+Excel'de yeni hisse cekip Google'a guncelleyince -> "Yenile" de.
 """
 
 import json
@@ -14,30 +10,20 @@ import requests
 import pandas as pd
 import streamlit as st
 
-# ----------------------------------------------------------------------
-# AYAR: senin tablonun kimliği (linkten alındı)
-# ----------------------------------------------------------------------
 SHEET_ID = "1n3t0FR_sL9SmiQMLD5xviwiDT4yP-j8gGnvSKcqgp6I"
-
 NAVY, GOLD = "#0B2545", "#C9A227"
 
 st.set_page_config(page_title="RAVEN | Hisse Analiz", page_icon="📊", layout="wide")
 st.markdown(f"""
 <style>
     html, body, [class*="css"] {{ font-family: Arial, sans-serif; }}
-    h1,h2,h3 {{ color:{NAVY}; }}
+    h1,h2,h3 {{ color:{GOLD}; }}
     thead tr th {{ background:{NAVY} !important; color:#fff !important; }}
-    div[data-testid="stMetric"] {{
-        background:#fff; border:1px solid #e6e6e6; border-left:5px solid {GOLD};
-        border-radius:10px; padding:10px 14px;
-    }}
 </style>
 """, unsafe_allow_html=True)
 
 
-# ----------------------------------------------------------------------
-# Google E-Tablo okuyucu (gviz JSON -> 2B liste, hücrelerin görünen değeri)
-# ----------------------------------------------------------------------
+# ---------------- Google E-Tablo okuyucu ----------------
 @st.cache_data(ttl=300, show_spinner=False)
 def gv(sheet: str, rng: str):
     url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq"
@@ -59,88 +45,106 @@ def gv(sheet: str, rng: str):
     return out
 
 
-def grid(vals, header=True, pick=None):
-    """2B listeyi tabloya çevirip gösterir. pick=[sütun indeksleri] ile seçebilirsin."""
+def _uniq(cols):
+    seen, out = {}, []
+    for c in cols:
+        c = str(c).strip() or "-"
+        if c in seen:
+            seen[c] += 1
+            c = f"{c} {seen[c]}"
+        else:
+            seen[c] = 0
+        out.append(c)
+    return out
+
+
+def grid(vals, header=True, pick=None, cols=None):
     if not vals:
-        st.info("Veri bulunamadı.")
-        return
+        st.caption("Veri yok."); return
     if pick is not None:
-        vals = [[(row[i] if i < len(row) else "") for i in pick] for row in vals]
-    if header:
-        cols = [str(c) if str(c).strip() else f"S{j+1}" for j, c in enumerate(vals[0])]
-        df = pd.DataFrame(vals[1:], columns=cols)
+        vals = [[(r[i] if i < len(r) else "") for i in pick] for r in vals]
+    if cols is not None:
+        df = pd.DataFrame(vals, columns=_uniq(cols))
+    elif header:
+        df = pd.DataFrame(vals[1:], columns=_uniq(vals[0]))
     else:
         df = pd.DataFrame(vals)
     st.dataframe(df, use_container_width=True, hide_index=True)
 
 
-# ----------------------------------------------------------------------
-# KENAR ÇUBUĞU
-# ----------------------------------------------------------------------
+def section(title, fn):
+    st.subheader(title)
+    try:
+        fn()
+    except Exception as e:
+        st.caption(f"(Bu bolum okunamadi — aralik senin dosyanda kaymis olabilir: {e})")
+
+
+# ---------------- Kenar cubugu ----------------
 with st.sidebar:
     st.markdown(f"### <span style='color:{GOLD}'>RAVEN</span>", unsafe_allow_html=True)
-    st.caption("Google E-Tablo'dan canlı okunuyor.")
+    st.caption("Google E-Tablo'dan canli okunuyor.")
     if st.button("🔄 Yenile"):
         gv.clear()
         st.rerun()
 
-# ----------------------------------------------------------------------
-# BAŞLIK + KPI
-# ----------------------------------------------------------------------
+# ---------------- Baslik + KPI ----------------
 try:
-    kpi = gv("Dashboard", "B4:I6")   # üst blok (dönem, kod, fiyat, getiriler)
-except Exception as e:
-    st.error("Google E-Tablo okunamadı. Tablonun 'Bağlantıya sahip herkes → Görüntüleyen' "
-             "olarak paylaşıldığından emin ol.")
+    kpi = gv("Dashboard", "B4:I6")
+except Exception:
+    st.error("Google E-Tablo okunamadi. Tablonun 'Baglantiya sahip herkes -> Goruntuleyen' "
+             "olarak paylasildigindan emin ol.")
     st.stop()
 
 def hucre(r, c):
     try: return kpi[r][c]
     except Exception: return ""
 
-kod = hucre(1, 1)          # C5 = Seçilen Hisse Kodu
-donem = hucre(0, 1)        # C4 = Son Bilanço Dönemi
-fiyat = hucre(2, 1)        # C6 = Güncel Fiyat
-
-st.markdown(f"# 📊 {kod} — Şirket Panosu")
+kod = hucre(1, 1)
+st.markdown(f"# 📊 {kod} — Sirket Panosu")
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Hisse", str(kod))
-c2.metric("Son Bilanço Dönemi", str(donem))
-c3.metric("Güncel Fiyat", str(fiyat))
-c4.metric("Günlük / Yıllık", f"{hucre(0,5)}  /  {hucre(1,7)}")
+c2.metric("Son Bilanco Donemi", str(hucre(0, 1)))
+c3.metric("Guncel Fiyat", str(hucre(2, 1)))
+c4.metric("Gunluk / 1Y Getiri", f"{hucre(0,5)} / {hucre(1,7)}")
 
 st.divider()
 
-# ----------------------------------------------------------------------
-# ÖZET GELİR TABLOSU  +  ÖZET BİLANÇO  (yan yana)
-# ----------------------------------------------------------------------
+# ---------------- Ozet Gelir + Ozet Bilanco ----------------
 g1, g2 = st.columns(2)
 with g1:
-    st.subheader("Özet Gelir Tablosu")
-    grid(gv("Dashboard", "B8:E13"))
+    section("Ozet Gelir Tablosu", lambda: grid(
+        gv("Dashboard", "B9:E13"),
+        cols=["Metrik", "Guncel Donem", "Onceki Donem", "%"]))
 with g2:
-    st.subheader("Özet Bilanço")
-    grid(gv("Dashboard", "F8:I13"))
+    section("Ozet Bilanco", lambda: grid(
+        gv("Dashboard", "F9:I13"),
+        cols=["Metrik", "Guncel Donem", "Onceki Donem", "%"]))
 
-# ----------------------------------------------------------------------
-# ŞİRKET KARNESİ
-# ----------------------------------------------------------------------
-st.subheader("Şirket Karnesi")
-grid(gv("Dashboard", "B16:H17"), header=False)
+# ---------------- Sirket Karnesi ----------------
+st.subheader("Sirket Karnesi")
+try:
+    kar = gv("Dashboard", "B16:H17")
+    skorlar = [x for x in (kar[0] if kar else []) if str(x).strip()]
+    etiketler = [x for x in (kar[1] if len(kar) > 1 else []) if str(x).strip()]
+    if skorlar:
+        kcols = st.columns(len(skorlar))
+        for i, s in enumerate(skorlar):
+            lbl = etiketler[i] if i < len(etiketler) else ""
+            kcols[i].metric(str(lbl), str(s))
+    else:
+        st.caption("Karne verisi bulunamadi.")
+except Exception as e:
+    st.caption(f"(Karne okunamadi: {e})")
 
 st.divider()
 
-# ----------------------------------------------------------------------
-# LİKİDİTE & KALDIRAÇ  (bizim eklediğimiz tablo: B181:K186)
-#   sütunlar: 0=Kalem, 4=Son Değer, 7=Piyasa Değerine Oran, 9=Toplam Varlığa Oran
-# ----------------------------------------------------------------------
-st.subheader("Likidite & Kaldıraç")
-grid(gv("Dashboard", "B181:K186"), pick=[0, 4, 7, 9])
+# ---------------- Likidite & Kaldirac ----------------
+section("Likidite & Kaldirac", lambda: grid(
+    gv("Dashboard", "B181:K186"), pick=[0, 4, 7, 9]))
 
-# ----------------------------------------------------------------------
-# OTOMATİK TREND ANALİZİ  (bonus)
-# ----------------------------------------------------------------------
-st.subheader("Otomatik Trend Analizi")
-grid(gv("Dashboard", "B20:H25"))
+# ---------------- Otomatik Trend Analizi ----------------
+section("Otomatik Trend Analizi", lambda: grid(gv("Dashboard", "B20:H25")))
 
-st.caption("RAVEN Web · Google E-Tablo'dan canlı · güncellemek için Excel'i çekip Google'a yeniden yükle, sonra Yenile.")
+st.caption("RAVEN Web · Google E-Tablo'dan canli · guncellemek icin Excel'i cekip Google'a "
+           "yeniden yukle, sonra soldan Yenile.")
