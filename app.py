@@ -1,170 +1,146 @@
 # -*- coding: utf-8 -*-
 """
-RAVEN WEB  —  Excel dashboard'un Streamlit sürümü (başlangıç iskeleti)
+RAVEN WEB  —  Google E-Tablo'dan CANLI okuyan sürüm
 ----------------------------------------------------------------------
-Çalıştırma:   streamlit run app.py
-Mantık:       Kenar çubuğundaki hisse seçici (Excel'deki C5) değişince
-              fetch_hisse() tekrar çalışır -> "veri çekme on change".
-              @st.cache_data sayesinde aynı hisse tekrar seçilince
-              internete gitmez, cache'ten gelir.
+Excel'de hesaplanmış hazır bölümleri (Özet Gelir/Bilanço, Karne, Likidite &
+Kaldıraç) doğrudan Google E-Tablo'dan çeker. Formül yeniden yazılmaz;
+Google'daki sonuçlar aynen yansıtılır.
+
+Excel'de yeni hisse çekip Google'a güncelleyince -> "Yenile" de, burası güncellenir.
 """
 
-import streamlit as st
+import json
+import requests
 import pandas as pd
-import plotly.graph_objects as go
+import streamlit as st
 
 # ----------------------------------------------------------------------
-# 1) TEMA  (senin standardın: NAVY #0B2545 + gold #C9A227 + Arial)
+# AYAR: senin tablonun kimliği (linkten alındı)
 # ----------------------------------------------------------------------
-NAVY = "#0B2545"
-GOLD = "#C9A227"
-GREEN = "#1B7A3D"
-RED = "#B00020"
+SHEET_ID = "1n3t0FR_sL9SmiQMLD5xviwiDT4yP-j8gGnvSKcqgp6I"
+
+NAVY, GOLD = "#0B2545", "#C9A227"
 
 st.set_page_config(page_title="RAVEN | Hisse Analiz", page_icon="📊", layout="wide")
-
 st.markdown(f"""
 <style>
     html, body, [class*="css"] {{ font-family: Arial, sans-serif; }}
-    .block-container {{ padding-top: 1.2rem; }}
-    h1, h2, h3 {{ color: {NAVY}; }}
+    h1,h2,h3 {{ color:{NAVY}; }}
+    thead tr th {{ background:{NAVY} !important; color:#fff !important; }}
     div[data-testid="stMetric"] {{
-        background: #ffffff; border: 1px solid #e6e6e6; border-left: 5px solid {GOLD};
-        border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+        background:#fff; border:1px solid #e6e6e6; border-left:5px solid {GOLD};
+        border-radius:10px; padding:10px 14px;
     }}
-    div[data-testid="stMetricLabel"] p {{ color: {NAVY}; font-weight: 700; }}
 </style>
 """, unsafe_allow_html=True)
 
-# ----------------------------------------------------------------------
-# 2) VERİ KATMANI
-#    Şimdilik DEMO veri döndürüyor. Gerçek sürümde bu fonksiyonun içini
-#    kendi Fintables/raven_live çekme kodunla doldur (aşağıdaki TODO).
-# ----------------------------------------------------------------------
-HISSELER = ["HTTBT", "ASELS", "THYAO", "SISE", "EREGL", "TUPRS", "BIMAS"]
-
-@st.cache_data(ttl=3600, show_spinner="Veri çekiliyor...")
-def fetch_hisse(kod: str) -> dict:
-    """
-    Bir hissenin verisini döndürür.
-    ------------------------------------------------------------------
-    GERÇEK SÜRÜM (TODO):
-      import requests
-      token = st.secrets["FINTABLES_TOKEN"]           # secrets'tan
-      r = requests.get(
-            "https://api.fintables.com/... / veya kendi endpoint'in",
-            headers={"Authorization": f"Bearer {token}"},
-            params={"symbol": kod}, timeout=30)
-      r.raise_for_status()
-      j = r.json()
-      # -> j içinden bilanço/çarpan alanlarını aşağıdaki sözlüğe eşle
-    ------------------------------------------------------------------
-    Alternatif: mevcut raven_live.py fonksiyonlarını buraya import edip
-    çağırabilirsin (canlı bilanço + çarpan indirme mantığın aynen çalışır).
-    """
-    # --- DEMO (HTTBT'nin bizim Excel'deki değerleri) ---
-    demo = {
-        "kod": kod,
-        "piyasa_degeri": 10_800_000_000,
-        "fk": 24.8, "pd_dd": 3.4, "fd_favok": 12.1,
-        "nakit": 254_378_820,
-        "net_ypp": 310_146_719,
-        "kv_fin_borc": 17_485_227,
-        "uv_fin_borc": 41_271_059,
-        "toplam_varlik": 3_717_623_884,
-        "gelir_tablosu": pd.DataFrame({
-            "Donem": ["24/3","24/6","24/9","24/12","25/3","25/6","25/9","25/12"],
-            "Satis": [280, 300, 330, 360, 390, 420, 460, 495],
-            "FAVOK": [70, 78, 85, 92, 100, 110, 120, 128],
-            "NetKar": [40, 45, 50, 55, 60, 68, 75, 83],
-        }),
-    }
-    return demo
 
 # ----------------------------------------------------------------------
-# 3) KENAR ÇUBUĞU  (Excel'deki C5 = hisse seçici)
+# Google E-Tablo okuyucu (gviz JSON -> 2B liste, hücrelerin görünen değeri)
+# ----------------------------------------------------------------------
+@st.cache_data(ttl=300, show_spinner=False)
+def gv(sheet: str, rng: str):
+    url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq"
+    params = {"tqx": "out:json", "sheet": sheet, "range": rng, "headers": "0"}
+    r = requests.get(url, params=params, timeout=25)
+    r.raise_for_status()
+    txt = r.text
+    data = json.loads(txt[txt.find("{"): txt.rfind("}") + 1])
+    out = []
+    for row in data["table"]["rows"]:
+        vals = []
+        for cell in row.get("c", []):
+            if cell is None:
+                vals.append("")
+            else:
+                f, v = cell.get("f"), cell.get("v")
+                vals.append(f if f is not None else ("" if v is None else v))
+        out.append(vals)
+    return out
+
+
+def grid(vals, header=True, pick=None):
+    """2B listeyi tabloya çevirip gösterir. pick=[sütun indeksleri] ile seçebilirsin."""
+    if not vals:
+        st.info("Veri bulunamadı.")
+        return
+    if pick is not None:
+        vals = [[(row[i] if i < len(row) else "") for i in pick] for row in vals]
+    if header:
+        cols = [str(c) if str(c).strip() else f"S{j+1}" for j, c in enumerate(vals[0])]
+        df = pd.DataFrame(vals[1:], columns=cols)
+    else:
+        df = pd.DataFrame(vals)
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+
+# ----------------------------------------------------------------------
+# KENAR ÇUBUĞU
 # ----------------------------------------------------------------------
 with st.sidebar:
     st.markdown(f"### <span style='color:{GOLD}'>RAVEN</span>", unsafe_allow_html=True)
-    kod = st.selectbox("Hisse seç (C5)", HISSELER, index=0)
-    st.caption("Seçim değişince veriler otomatik yenilenir.")
-    if st.button("🔄 Cache temizle / yeniden çek"):
-        fetch_hisse.clear()
+    st.caption("Google E-Tablo'dan canlı okunuyor.")
+    if st.button("🔄 Yenile"):
+        gv.clear()
         st.rerun()
 
-data = fetch_hisse(kod)
-
 # ----------------------------------------------------------------------
-# 4) BAŞLIK + KPI KARTLARI
+# BAŞLIK + KPI
 # ----------------------------------------------------------------------
-st.markdown(f"# 📊 {data['kod']} — Şirket Panosu")
+try:
+    kpi = gv("Dashboard", "B4:I6")   # üst blok (dönem, kod, fiyat, getiriler)
+except Exception as e:
+    st.error("Google E-Tablo okunamadı. Tablonun 'Bağlantıya sahip herkes → Görüntüleyen' "
+             "olarak paylaşıldığından emin ol.")
+    st.stop()
 
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Piyasa Değeri (TL)", f"{data['piyasa_degeri']:,.0f}")
-k2.metric("F/K", f"{data['fk']:.1f}")
-k3.metric("PD/DD", f"{data['pd_dd']:.1f}")
-k4.metric("FD/FAVÖK", f"{data['fd_favok']:.1f}")
+def hucre(r, c):
+    try: return kpi[r][c]
+    except Exception: return ""
+
+kod = hucre(1, 1)          # C5 = Seçilen Hisse Kodu
+donem = hucre(0, 1)        # C4 = Son Bilanço Dönemi
+fiyat = hucre(2, 1)        # C6 = Güncel Fiyat
+
+st.markdown(f"# 📊 {kod} — Şirket Panosu")
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Hisse", str(kod))
+c2.metric("Son Bilanço Dönemi", str(donem))
+c3.metric("Güncel Fiyat", str(fiyat))
+c4.metric("Günlük / Yıllık", f"{hucre(0,5)}  /  {hucre(1,7)}")
 
 st.divider()
 
 # ----------------------------------------------------------------------
-# 5) LİKİDİTE & KALDIRAÇ TABLOSU
-#    (Excel'de yaptığımız tablo: Son Değer + Piyasa Değerine Oran
-#     + Toplam Varlığa Oran, Net Finansal Borç dahil)
+# ÖZET GELİR TABLOSU  +  ÖZET BİLANÇO  (yan yana)
 # ----------------------------------------------------------------------
-pd_deger = data["piyasa_degeri"]
-tv = data["toplam_varlik"]
-nakit = data["nakit"]
-net_ypp = data["net_ypp"]
-net_likidite = nakit + net_ypp
-net_borc = data["kv_fin_borc"] + data["uv_fin_borc"] - nakit  # negatif = net nakit
+g1, g2 = st.columns(2)
+with g1:
+    st.subheader("Özet Gelir Tablosu")
+    grid(gv("Dashboard", "B8:E13"))
+with g2:
+    st.subheader("Özet Bilanço")
+    grid(gv("Dashboard", "F8:I13"))
 
-tablo = pd.DataFrame([
-    ["Nakit ve Nakit Benzerleri", nakit,        nakit/pd_deger,        nakit/tv],
-    ["Net Yabancı Para Pozisyonu", net_ypp,      net_ypp/pd_deger,      net_ypp/tv],
-    ["Net Likidite (Nakit+YPP)",   net_likidite, net_likidite/pd_deger, net_likidite/tv],
-    ["Piyasa Değeri (PD)",         pd_deger,     None,                  None],
-    ["Net Finansal Borç",          net_borc,     net_borc/pd_deger,     net_borc/tv],
-], columns=["Kalem", "Son Değer (TL)", "Piyasa Değerine Oran", "Toplam Varlığa Oran"])
+# ----------------------------------------------------------------------
+# ŞİRKET KARNESİ
+# ----------------------------------------------------------------------
+st.subheader("Şirket Karnesi")
+grid(gv("Dashboard", "B16:H17"), header=False)
 
-def renk_oran(v):
-    if v is None or pd.isna(v):
-        return ""
-    # Net nakit (negatif oran) yeşil, net borç (pozitif) kırmızı — sadece kaldıraç mantığı
-    return ""
+st.divider()
 
-styler = (tablo.style
-    .format({"Son Değer (TL)": "{:,.0f}",
-             "Piyasa Değerine Oran": lambda v: "" if v is None or pd.isna(v) else f"{v*100:.2f}%",
-             "Toplam Varlığa Oran": lambda v: "" if v is None or pd.isna(v) else f"{v*100:.2f}%"})
-    .set_properties(**{"font-family": "Arial"})
-    .set_table_styles([{"selector": "th",
-                        "props": [("background-color", NAVY), ("color", "white"),
-                                  ("font-weight", "700"), ("text-align", "center")]}]))
-
+# ----------------------------------------------------------------------
+# LİKİDİTE & KALDIRAÇ  (bizim eklediğimiz tablo: B181:K186)
+#   sütunlar: 0=Kalem, 4=Son Değer, 7=Piyasa Değerine Oran, 9=Toplam Varlığa Oran
+# ----------------------------------------------------------------------
 st.subheader("Likidite & Kaldıraç")
-st.dataframe(styler, use_container_width=True, hide_index=True)
-
-oran = net_borc / tv
-if oran < 0:
-    st.success(f"Net Borç / Toplam Varlık = {oran*100:.2f}%  →  Şirket **net nakit** pozisyonunda.")
-else:
-    st.warning(f"Net Borç / Toplam Varlık = {oran*100:.2f}%  →  net borç var.")
-
-st.divider()
+grid(gv("Dashboard", "B181:K186"), pick=[0, 4, 7, 9])
 
 # ----------------------------------------------------------------------
-# 6) GELİR TABLOSU TRENDİ (8 çeyrek)  — Excel'deki bar grafiklerin karşılığı
+# OTOMATİK TREND ANALİZİ  (bonus)
 # ----------------------------------------------------------------------
-st.subheader("Gelir Tablosu Trendi (çeyreklik)")
-g = data["gelir_tablosu"]
-fig = go.Figure()
-fig.add_bar(x=g["Donem"], y=g["Satis"],  name="Satış",   marker_color=NAVY)
-fig.add_bar(x=g["Donem"], y=g["FAVOK"],  name="FAVÖK",   marker_color=GOLD)
-fig.add_bar(x=g["Donem"], y=g["NetKar"], name="Net Kâr", marker_color=GREEN)
-fig.update_layout(barmode="group", font_family="Arial",
-                  plot_bgcolor="white", legend_orientation="h",
-                  margin=dict(t=10, b=10), height=380)
-st.plotly_chart(fig, use_container_width=True)
+st.subheader("Otomatik Trend Analizi")
+grid(gv("Dashboard", "B20:H25"))
 
-st.caption("RAVEN Web · demo veri ile · gerçek veri için fetch_hisse() içini Fintables'a bağla.")
+st.caption("RAVEN Web · Google E-Tablo'dan canlı · güncellemek için Excel'i çekip Google'a yeniden yükle, sonra Yenile.")
